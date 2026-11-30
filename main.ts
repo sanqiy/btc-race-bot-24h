@@ -1,7 +1,8 @@
 // BTC 24h race bot: slow trend-following on 1-minute cbBTC/USDC bars.
 //
 // Strategy (long only, one position, full size):
-//   - Trend filter: EMA(25) above EMA(120) by more than 10 bps -> enter long.
+//   - Trend filter: EMA(25) above EMA(120) by more than 10 bps -> enter long,
+//     confirmed on 2 consecutive bars (a one-bar spike is usually noise).
 //     The 120-bar slow EMA needs two hours of history, so nothing trades before
 //     bar 120; a 24-hour race is won on multi-hour trends, not on 1-minute noise.
 //   - Exit on whichever comes first:
@@ -35,6 +36,12 @@ const TRAIL_BPS = 100n;
 const STOP_BPS = 150n;
 const COOLDOWN_BARS = 30;
 const MAX_SLIPPAGE_BPS = 300;
+// Whipsaw guard (added 2026-11-30): the EMA gap must clear the threshold on
+// this many consecutive bars before an entry. A single-bar spike of the fast
+// EMA above the slow one is usually 1-minute noise; requiring a second
+// confirming bar keeps the bot out of chop that used to trigger an entry
+// only to stop it out a few bars later for ~44 bps a round trip.
+const CONFIRM_BARS = 2;
 const BPS = 10_000n;
 
 let emaFast: bigint | null = null;
@@ -43,6 +50,7 @@ let barsSeen = 0;
 let peakClose = 0n;
 let entryClose = 0n;
 let cooldown = 0;
+let confirmBars = 0;
 
 /** One EMA step in exact integer arithmetic: e <- (2*c + (p-1)*e) / (p+1). */
 function emaStep(prev: bigint, close: bigint, period: bigint): bigint {
@@ -69,6 +77,7 @@ await runBars({
       const stoppedOut = close * BPS < entryClose * (BPS - STOP_BPS);
       if (trendBroken || trailedOut || stoppedOut) {
         cooldown = COOLDOWN_BARS;
+        confirmBars = 0;
         orders.push({ side: 'sell', symbol: SYMBOL, qty: held.qty, max_slippage_bps: MAX_SLIPPAGE_BPS });
       }
       return orders;
@@ -77,6 +86,12 @@ await runBars({
     if (cooldown > 0) return [];
     if (barsSeen <= Number(SLOW_PERIOD)) return [];
     if (emaFast * BPS > emaSlow * (BPS + THRESHOLD_BPS)) {
+      confirmBars++;
+    } else {
+      confirmBars = 0;
+    }
+    if (confirmBars >= CONFIRM_BARS) {
+      confirmBars = 0;
       const cash = state.cash;
       if (cash >= BigInt(state.hello.fees.min_notional_quote_units)) {
         peakClose = close;
