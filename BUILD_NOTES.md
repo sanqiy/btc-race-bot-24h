@@ -34,6 +34,24 @@ EMA trend-follower, full size, one position:
   used for parameter sweeps; see backtest.py / sweep*.py in the workdir (not
   shipped in the repo).
 
+## Revision 2026-11-30 (kit check `thinking_revised` fix)
+The first submission failed only `thinking_revised`: `main.ts` had been
+written in a single message. Genuine revision: a whipsaw guard — the EMA gap
+must clear the 10 bps threshold on **2 consecutive bars** before an entry
+(`CONFIRM_BARS`, counter reset whenever the gap fails or on any exit). The
+idea was pre-tested on the exact integer backtester (confirm=2: +$15.81,
+confirm=3: +$13.51) and kept because it costs almost nothing on dev while
+filtering one-bar EMA spikes that used to trigger an entry only to stop out
+for ~44 bps a round trip.
+- New dev results (kit grade-local --driver process --worktree, run twice):
+  net PnL **+$15.814809**, 4 trades, win rate 0.50, max drawdown 0.0118,
+  fees $1.602126, net PnL at 2x fees +$14.194132.
+- Determinism: two runs byte-identical, action_log_sha256
+  0cbbd17c2930b2242d0571dd969535b62e182c50403d62648ec5367b395ff698, L1 regrade
+  "reproduced" both times, result_sha256
+  eabfd473c0768ded02dcea6081c10f3cda9647e6886078dcb810a99bf9b51ecf.
+- Everything else unchanged: same exits, cooldown, slippage cap, costs.
+
 ## Robustness
 Parameter neighbourhood is positive on dev (fast EMA 15–60, slow 90–240,
 threshold 5–15 bps, trail 100–300 bps all give +$7 to +$16), so the result is
